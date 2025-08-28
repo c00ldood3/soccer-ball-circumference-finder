@@ -1,0 +1,355 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Soccer Ball Circle Check</title>
+  <style>
+    :root {
+      --bg: #0b1220;
+      --card: #0f172a;
+      --muted: #94a3b8;
+      --text: #e2e8f0;
+      --accent: #38bdf8;
+      --good: #22c55e;
+      --warn: #f59e0b;
+      --bad: #ef4444;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial, "Apple Color Emoji", "Segoe UI Emoji";
+      background: radial-gradient(1200px 800px at 20% -10%, #11203b, transparent), var(--bg);
+      color: var(--text);
+      min-height: 100vh;
+      display: grid;
+      place-items: start center;
+      padding: 24px;
+    }
+    .container { width: min(1100px, 100%); display: grid; gap: 16px; }
+    header { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+    h1 { margin: 0; font-size: 28px; letter-spacing: 0.2px; }
+    .card {
+      background: linear-gradient(180deg, rgba(255,255,255,0.04), rgba(255,255,255,0.01));
+      border: 1px solid rgba(148,163,184,0.2);
+      border-radius: 18px; padding: 16px; box-shadow: 0 10px 30px rgba(0,0,0,0.25);
+    }
+    .grid { display: grid; grid-template-columns: 1.1fr 0.9fr; gap: 16px; }
+    .controls { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+    .btn {
+      background: #0ea5e9; color: white; border: 0; border-radius: 12px; padding: 10px 14px; cursor: pointer; font-weight: 600;
+      box-shadow: 0 8px 20px rgba(14,165,233,0.35);
+    }
+    .btn.secondary { background: #1f2937; box-shadow: none; border: 1px solid rgba(148,163,184,0.25); }
+    .btn:disabled { opacity: 0.6; cursor: not-allowed; }
+    .pill { padding: 6px 10px; border-radius: 999px; border: 1px solid rgba(148,163,184,0.25); color: var(--muted); font-size: 12px; }
+    .row { display: flex; gap: 10px; align-items: center; justify-content: space-between; }
+    .stack { display: grid; gap: 12px; }
+    .media { display: grid; grid-template-columns: 1fr; gap: 12px; }
+    video, canvas { width: 100%; background: #000; border-radius: 14px; }
+
+    .meter { height: 14px; background: #0b1325; border: 1px solid rgba(148,163,184,0.25); border-radius: 999px; overflow: hidden; }
+    .meter > div { height: 100%; width: 0%; transition: width 0.25s ease; }
+
+    .score {
+      font-size: 42px; font-weight: 800; letter-spacing: 0.5px;
+      background: linear-gradient(90deg, #a5b4fc, #60a5fa, #34d399); -webkit-background-clip: text; color: transparent;
+    }
+    .hint { color: var(--muted); font-size: 13px; }
+    ul { margin: 10px 0 0; padding-left: 18px; color: var(--muted); }
+    li { margin: 6px 0; }
+    footer { text-align: center; color: var(--muted); font-size: 12px; margin-top: 8px; }
+    .tag { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace; font-size: 12px; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <h1>⚽️ Soccer Ball Circle Check</h1>
+      <span class="pill" id="cvStatus">Loading AI engine…</span>
+    </header>
+
+    <div class="grid">
+      <section class="card stack">
+        <div class="row">
+          <div class="controls">
+            <label class="btn secondary">
+              Upload Video
+              <input id="fileInput" type="file" accept="video/*" style="display:none" />
+            </label>
+            <button class="btn" id="cameraBtn">Use Camera</button>
+            <button class="btn secondary" id="analyzeBtn" disabled>Analyze</button>
+            <button class="btn secondary" id="stopBtn" disabled>Stop</button>
+          </div>
+          <span class="hint">Tip: Fill most of the frame with the ball. Plain background works best.</span>
+        </div>
+
+        <div class="media">
+          <video id="video" playsinline></video>
+          <canvas id="display"></canvas>
+        </div>
+
+        <div class="stack">
+          <div class="row">
+            <div>
+              <div class="hint">Estimated roundness</div>
+              <div class="score" id="scoreText">--%</div>
+            </div>
+            <div style="min-width: 260px;">
+              <div class="hint">Stability (more samples → better)</div>
+              <div class="meter"><div id="meterFill"></div></div>
+              <div class="hint"><span id="samples">0</span> frames analyzed</div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <aside class="card">
+        <h3 style="margin-top:0">How it works</h3>
+        <p class="hint">We use classical computer vision (OpenCV.js) to find the ball’s outline and compute the <span class="tag">circularity = 4πA / P²</span> of the largest object. A perfect circle scores 100%.</p>
+        <ul>
+          <li>Good lighting and plain background improve accuracy.</li>
+          <li>Hold the camera steady; avoid motion blur.</li>
+          <li>Keep the ball fully in frame.</li>
+          <li>Patterns on the ball don’t matter much; the outer edge is what’s measured.</li>
+        </ul>
+      </aside>
+    </div>
+
+    <footer>Built with ❤️ using OpenCV.js. No video leaves your device.</footer>
+  </div>
+
+  <!-- OpenCV.js -->
+  <script async src="https://docs.opencv.org/4.x/opencv.js" onload="onOpenCvReady()" onerror="onOpenCvError()"></script>
+
+  <script>
+    const els = {
+      file: document.getElementById('fileInput'),
+      cameraBtn: document.getElementById('cameraBtn'),
+      analyzeBtn: document.getElementById('analyzeBtn'),
+      stopBtn: document.getElementById('stopBtn'),
+      video: document.getElementById('video'),
+      canvas: document.getElementById('display'),
+      score: document.getElementById('scoreText'),
+      meter: document.getElementById('meterFill'),
+      samples: document.getElementById('samples'),
+      cvStatus: document.getElementById('cvStatus'),
+    };
+
+    let stream = null;
+    let processing = false;
+    let rafId = null;
+    let scores = [];
+
+    function onOpenCvReady(){
+      els.cvStatus.textContent = 'AI engine ready';
+      els.cvStatus.style.color = '#22c55e';
+      els.analyzeBtn.disabled = false;
+    }
+    function onOpenCvError(){
+      els.cvStatus.textContent = 'Failed to load OpenCV';
+      els.cvStatus.style.color = '#ef4444';
+    }
+
+    function setScoreDisplay(avg){
+      const pct = isFinite(avg) ? Math.max(0, Math.min(1, avg)) * 100 : 0;
+      els.score.textContent = pct.toFixed(1) + '%';
+      // Color the meter based on pct
+      const color = pct > 90 ? 'var(--good)' : pct > 75 ? 'var(--warn)' : 'var(--bad)';
+      els.meter.style.background = color;
+    }
+
+    function fitCanvasToVideo(){
+      const { videoWidth: w, videoHeight: h } = els.video;
+      if (!w || !h) return;
+      els.canvas.width = w; els.canvas.height = h;
+    }
+
+    // Acquire camera
+    els.cameraBtn.addEventListener('click', async () => {
+      try {
+        stream?.getTracks().forEach(t => t.stop());
+        stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' }, audio: false });
+        els.video.srcObject = stream;
+        await els.video.play();
+        fitCanvasToVideo();
+      } catch (e) {
+        alert('Could not access camera: ' + e.message);
+      }
+    });
+
+    // File upload
+    els.file.addEventListener('change', () => {
+      const file = els.file.files?.[0];
+      if (!file) return;
+      const url = URL.createObjectURL(file);
+      els.video.srcObject = null;
+      els.video.src = url;
+      els.video.onloadedmetadata = () => {
+        els.video.currentTime = 0;
+        els.video.play();
+        fitCanvasToVideo();
+      };
+    });
+
+    els.analyzeBtn.addEventListener('click', () => {
+      if (!window.cv) return alert('Computer vision engine not ready yet.');
+      if (!els.video.src && !els.video.srcObject) return alert('Load a video or start the camera first.');
+      scores = []; els.samples.textContent = '0';
+      els.stopBtn.disabled = false;
+      processing = true;
+      loop();
+    });
+
+    els.stopBtn.addEventListener('click', () => stopProcessing());
+
+    function stopProcessing(){
+      processing = false;
+      cancelAnimationFrame(rafId);
+      els.stopBtn.disabled = true;
+    }
+
+    function loop(){
+      if (!processing) return;
+      rafId = requestAnimationFrame(loop);
+      drawAndAnalyzeFrame();
+    }
+
+    function drawAndAnalyzeFrame(){
+      const v = els.video;
+      if (!v.videoWidth) return;
+      fitCanvasToVideo();
+      const ctx = els.canvas.getContext('2d');
+      ctx.drawImage(v, 0, 0, els.canvas.width, els.canvas.height);
+
+      // Get image data for OpenCV
+      const imageData = ctx.getImageData(0, 0, els.canvas.width, els.canvas.height);
+      let src = cv.matFromImageData(imageData);
+
+      // Preprocess: grayscale, blur, threshold (Otsu), morph close
+      let gray = new cv.Mat();
+      cv.cvtColor(src, gray, cv.COLOR_RGBA2GRAY);
+
+      let blur = new cv.Mat();
+      cv.GaussianBlur(gray, blur, new cv.Size(5,5), 0);
+
+      // Try both polarities and pick the better one by contour area
+      let bw1 = new cv.Mat();
+      cv.threshold(blur, bw1, 0, 255, cv.THRESH_BINARY + cv.THRESH_OTSU);
+
+      let bw2 = new cv.Mat();
+      cv.threshold(blur, bw2, 0, 255, cv.THRESH_BINARY_INV + cv.THRESH_OTSU);
+
+      // Morphological close to solidify edges
+      const kernel = cv.getStructuringElement(cv.MORPH_ELLIPSE, new cv.Size(9,9));
+      cv.morphologyEx(bw1, bw1, cv.MORPH_CLOSE, kernel);
+      cv.morphologyEx(bw2, bw2, cv.MORPH_CLOSE, kernel);
+
+      // Evaluate which binary gives a larger dominant contour
+      const res1 = largestContour(bw1);
+      const res2 = largestContour(bw2);
+      const use = (!res2 || (res1 && res1.area >= res2.area)) ? res1 : res2;
+
+      let score = 0, contour = null, center = null, radius = 0;
+      if (use && use.area > 500) {
+        const circularity = (4 * Math.PI * use.area) / (use.perimeter * use.perimeter + 1e-6);
+        // Clamp to [0,1]
+        score = Math.max(0, Math.min(1, circularity));
+        contour = use.contour;
+        center = use.center;
+        radius = use.radius;
+      }
+
+      // Draw overlay
+      ctx.lineWidth = 3; ctx.strokeStyle = 'rgba(56,189,248,0.9)'; ctx.fillStyle = 'rgba(56,189,248,0.15)';
+      if (contour) {
+        // Draw contour
+        drawCvContourOnCanvas(ctx, contour);
+        // Draw best-fit enclosing circle
+        ctx.beginPath();
+        ctx.arc(center.x, center.y, radius, 0, Math.PI * 2);
+        ctx.strokeStyle = 'rgba(34,197,94,0.9)';
+        ctx.stroke();
+      }
+
+      scores.push(score);
+      els.samples.textContent = String(scores.length);
+      const avg = scores.reduce((a,b)=>a+b,0) / scores.length;
+      setScoreDisplay(avg);
+      els.meter.style.width = Math.min(100, (scores.length / 60) * 100) + '%';
+
+      // Cleanup mats
+      src.delete(); gray.delete(); blur.delete(); bw1.delete(); bw2.delete(); kernel.delete();
+      if (res1) { res1.contour.delete(); }
+      if (res2) { res2.contour.delete(); }
+    }
+
+    function largestContour(binaryMat){
+      try {
+        let contours = new cv.MatVector();
+        let hierarchy = new cv.Mat();
+        cv.findContours(binaryMat, contours, hierarchy, cv.RETR_EXTERNAL, cv.CHAIN_APPROX_SIMPLE);
+        let bestIdx = -1, bestArea = 0, bestPerim = 0, bestContour = null;
+        for (let i = 0; i < contours.size(); i++) {
+          const c = contours.get(i);
+          const area = cv.contourArea(c);
+          if (area > bestArea) {
+            bestArea = area;
+            bestPerim = cv.arcLength(c, true);
+            bestContour = c; // Note: do not delete yet
+          } else {
+            c.delete();
+          }
+        }
+        hierarchy.delete();
+        if (bestIdx === -1 && bestArea === 0) {
+          contours.delete();
+          return null;
+        }
+        // Compute min enclosing circle for visualization
+        const moments = cv.moments(bestContour);
+        const cx = moments.m00 ? moments.m10 / moments.m00 : 0;
+        const cy = moments.m00 ? moments.m01 / moments.m00 : 0;
+        const circleCenter = new cv.Point(cx, cy);
+        let circle = { center: circleCenter, radius: 0 };
+        let centerOut = new cv.Point(0,0); let radiusOut = new cv.Scalar(0);
+        // Use minEnclosingCircle on a fresh copy to avoid messing with contour
+        let pts = bestContour.clone();
+        const ro = new cv.RotatedRect(); // placeholder (opencv.js API uses function below)
+        let center = new cv.Point(0,0); let radius = new cv.FloatVector();
+        // opencv.js provides minEnclosingCircle via function below:
+        const rect = cv.minEnclosingCircle(bestContour);
+        circleCenter.x = rect.center.x; circleCenter.y = rect.center.y; const r = rect.radius; 
+
+        const result = {
+          contour: bestContour,
+          area: bestArea,
+          perimeter: bestPerim,
+          center: { x: rect.center.x, y: rect.center.y },
+          radius: r
+        };
+        contours.delete();
+        return result;
+      } catch (e) {
+        return null;
+      }
+    }
+
+    function drawCvContourOnCanvas(ctx, contour){
+      const data = contour.data32S; // x0,y0,x1,y1,...
+      if (!data || contour.rows === 0) return;
+      ctx.beginPath();
+      for (let i = 0; i < contour.total(); i++) {
+        const x = contour.intPtr(i, 0)[0];
+        const y = contour.intPtr(i, 0)[1];
+        if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+      }
+      ctx.closePath();
+      ctx.stroke();
+    }
+
+    // Resize canvas when video metadata changes
+    els.video.addEventListener('loadedmetadata', fitCanvasToVideo);
+    els.video.addEventListener('resize', fitCanvasToVideo);
+  </script>
+</body>
+</html>
